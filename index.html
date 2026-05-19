@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Felix OS">
+<title>Felix OS</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0f172a;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}
+textarea,select{font-family:inherit}
+::-webkit-scrollbar{width:4px}
+::-webkit-scrollbar-thumb{background:#334155;border-radius:2px}
+a{color:#3b82f6}
+select option{background:#1e293b;color:#e2e8f0}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const{useState,useEffect}=React;
+
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const load=(k,fb)=>{try{const r=localStorage.getItem(k);return r!==null?JSON.parse(r):fb}catch(e){return fb}};
+
+const defaultSport={vo2max:58,rhr:60,maxhr:206,weight:70,ftp:187,lastRun:"",lastRide:"",lastFootball:""};
+const MONTHS=["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
+const DAYS_SHORT=["Mo","Di","Mi","Do","Fr","Sa","So"];
+const WDAY=["So","Mo","Di","Mi","Do","Fr","Sa"];
+const TAG_COLOR={matura:"#f59e0b",fussball:"#22c55e",default:"#3b82f6"};
+const toDateStr=(d)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+
+const getWeekDates=(offset=0)=>{
+  const t=new Date();const dow=t.getDay();const mo=dow===0?-6:1-dow;
+  const mon=new Date(t);mon.setDate(t.getDate()+mo+offset*7);
+  return Array.from({length:7},(_,i)=>{const d=new Date(mon);d.setDate(mon.getDate()+i);return d;});
+};
+
+const getSeedEvents=()=>{
+  const ev=[];let id=1000;
+  const today=new Date();
+  const endM=new Date(2026,6,7);const endF=new Date(2026,6,4);
+  const d1=new Date(today);while(d1<=endM){if(d1.getDay()===2)ev.push({id:id++,title:"📚 Matura Kurs",date:toDateStr(d1),time:"19:00",tag:"matura"});d1.setDate(d1.getDate()+1);}
+  const d2=new Date(today);while(d2<=endF){if(d2.getDay()===4)ev.push({id:id++,title:"⚽ Fußball Training",date:toDateStr(d2),time:"18:00",tag:"fussball"});d2.setDate(d2.getDate()+1);}
+  const d3=new Date(today);while(d3<=endF){if(d3.getDay()===6)ev.push({id:id++,title:"⚽ Fußball Spiel",date:toDateStr(d3),time:"15:00",tag:"fussball"});d3.setDate(d3.getDate()+1);}
+  return ev;
+};
+
+const wmoIcon=(code)=>{
+  if(code===0)return{icon:"☀️",text:"Sonnig"};if(code<=2)return{icon:"🌤️",text:"Meist sonnig"};
+  if(code===3)return{icon:"☁️",text:"Bewölkt"};if(code<=48)return{icon:"🌫️",text:"Neblig"};
+  if(code<=67)return{icon:"🌧️",text:"Regen"};if(code<=82)return{icon:"🌦️",text:"Schauer"};
+  return{icon:"⛈️",text:"Gewitter"};
+};
+const WEATHER_FALLBACK={live:false,current:{temp:15.0,icon:"☀️",text:"Mostly sunny"},daily:[
+  {day:"Di",high:16.6,rain:35,icon:"⛅",text:"Wechselhaft"},{day:"Mi",high:16.2,rain:45,icon:"🌦️",text:"Schauer"},
+  {day:"Do",high:19.0,rain:35,icon:"⛅",text:"Wechselhaft"},{day:"Fr",high:22.4,rain:10,icon:"🌤️",text:"Meist sonnig"},
+  {day:"Sa",high:24.2,rain:5,icon:"☀️",text:"Sonnig"},
+]};
+const fetchWeather=async()=>{
+  const url="https://api.open-meteo.com/v1/forecast?latitude=47.9256&longitude=13.0856&current=temperature_2m,weathercode&daily=weathercode,temperature_2m_max,precipitation_probability_max&timezone=Europe/Vienna&forecast_days=5";
+  const res=await fetch(url);if(!res.ok)throw new Error();
+  const d=await res.json();if(!d.current||!d.daily)throw new Error();
+  return{live:true,current:{temp:Math.round(d.current.temperature_2m*10)/10,...wmoIcon(d.current.weathercode)},
+    daily:d.daily.time.map((date,i)=>({day:WDAY[new Date(date+"T12:00:00").getDay()],high:Math.round(d.daily.temperature_2m_max[i]*10)/10,rain:d.daily.precipitation_probability_max[i]||0,...wmoIcon(d.daily.weathercode[i])}))};
+};
+
+const getTrainingSuggestion=(weather,events)=>{
+  const today=new Date();const dow=today.getDay();const todayStr=toDateStr(today);const seed=today.getDate()%2;
+  if(dow===2)return{emoji:"📚",badge:"REST",title:"Matura Kurs",details:"Heute kein Training — Kurs abends",color:"#f59e0b"};
+  if(dow===4)return{emoji:"⚽",badge:"FUSSBALL",title:"Kampfmannschaft Training",details:"Abendtraining — kein Gym",color:"#22c55e"};
+  const hasGame=events.some(e=>e.date===todayStr&&e.tag==="fussball"&&e.title.includes("Spiel"));
+  if(hasGame)return{emoji:"⚽",badge:"SPIEL",title:"Fußball Spiel heute",details:"Voller Fokus aufs Spiel — kein Extratraining",color:"#22c55e"};
+  const temp=weather?.current?.temp??15;const rain=weather?.daily?.[0]?.rain??50;
+  const good=temp>=16&&rain<35;const great=temp>=20&&rain<20;
+  const PUSH=[
+    {emoji:"💪",badge:"GYM · PUSH",color:"#3b82f6",title:"Push — Schwer",details:"Bankdrücken 4×6-8 · Schulterdrücken 3×8 · Schrägbank KH 3×10 · Dips 3×max · Trizeps Superset 3×12 · ~55 min"},
+    {emoji:"💪",badge:"GYM · PUSH",color:"#3b82f6",title:"Push — Volumen",details:"Schrägbank KH 4×12 · Bankdrücken 4×10 · Schulterdrücken 3×12 · Kabel Flyes 3×15 · Trizeps Pushdown 3×15 · ~60 min"},
+  ];
+  const PULL=[
+    {emoji:"🏋️",badge:"GYM · PULL",color:"#8b5cf6",title:"Pull — Schwer",details:"Klimmzüge 4×max · Rudern 4×8 · Latzug 3×10 · Face Pull 3×15 · Bizeps KH 3×12 · Hanging Leg Raises 3×12 · ~55 min"},
+    {emoji:"🏋️",badge:"GYM · PULL",color:"#8b5cf6",title:"Pull — Volumen",details:"Latzug 4×12 · KH-Rudern 4×10 · Face Pull 4×15 · Hammer Curl 3×12 · Konzentrations-Curl 3×12 · Plank 3×45s · ~60 min"},
+  ];
+  switch(dow){
+    case 1:return PUSH[seed];
+    case 3:
+      if(great)return{emoji:"🏊",badge:"SWIM",color:"#0ea5e9",title:"Swim Session",details:`${temp}°C ☀️ → 28m Pool: 10 min Einschwimmen · 20×50m mit 15s Pause · 5 min Ausschwimmen`};
+      if(good)return{emoji:"🚴",badge:"OUTDOOR",color:"#0ea5e9",title:"Zone 2 Rad",details:`${temp}°C, ${rain}% Regen → Rennrad 75–90 min, HF 124–144 bpm`};
+      return{emoji:"🚴",badge:"AUSDAUER",color:"#0ea5e9",title:"Zone 2 Rad / Indoor",details:`${rain}% Regen → Rad 60 min unter HF 145 ODER Pool 35 min (25 Bahnen)`};
+    case 5:return PULL[seed];
+    case 6:
+      if(good)return{emoji:"🚴",badge:"OUTDOOR",color:"#f59e0b",title:"Lange Ausfahrt",details:`${temp}°C, ${rain}% Regen → Rennrad/Gravel 2–3h Zone 2, HF 124–144`};
+      return{emoji:"🦵",badge:"GYM · LEGS",color:"#ef4444",title:"Legs",details:"Kniebeuge 4×6 · Kreuzheben 3×5 · Beinpresse 3×10 · Hip Thrust 3×12 · Wadenheben 4×15 · ~65 min"};
+    case 0:
+      if(great)return{emoji:"🏊",badge:"OUTDOOR",color:"#0ea5e9",title:"Open Water + Lauf",details:`${temp}°C 🔥 → Obertrumer See: 20 min Open Water, dann 30 min Lauf`};
+      if(good)return{emoji:"🏃",badge:"LAUF",color:"#22c55e",title:"Langer Lauf Zone 2",details:`${temp}°C, ${rain}% Regen → 60–75 min, HF 130–150, locker`};
+      return{emoji:"🧘",badge:"RECOVERY",color:"#64748b",title:"Active Recovery",details:"Foam Rolling 20 min · Mobility Hüfte & Schulter 15 min · Stretching 10 min"};
+    default:return null;
+  }
+};
+
+const C={bg:"#0f172a",card:"#1e293b",border:"#334155",blue:"#3b82f6",green:"#22c55e",yellow:"#f59e0b",purple:"#8b5cf6",red:"#ef4444",text:"#e2e8f0",muted:"#64748b"};
+const css={
+  app:{background:C.bg,minHeight:"100vh",color:C.text,fontFamily:"system-ui,-apple-system,sans-serif"},
+  weatherBar:{background:"linear-gradient(135deg,#0c2340,#1e3a5f)",borderBottom:"1px solid #1e3a5f",padding:"10px 16px"},
+  header:{background:"linear-gradient(135deg,#1e293b,#0f172a)",padding:"12px 16px",borderBottom:"1px solid #1e3a5f",display:"flex",alignItems:"center",justifyContent:"space-between"},
+  nav:{display:"flex",gap:"2px",padding:"8px 12px",background:C.bg,borderBottom:`1px solid ${C.border}`,overflowX:"auto",WebkitOverflowScrolling:"touch"},
+  navBtn:(a)=>({padding:"8px 14px",borderRadius:"8px",border:"none",cursor:"pointer",fontSize:"12px",fontWeight:"700",background:a?C.blue:"#1e293b",color:a?"#fff":C.muted,whiteSpace:"nowrap",flexShrink:0}),
+  content:{padding:"14px",maxWidth:"700px",margin:"0 auto",paddingBottom:"48px"},
+  card:{background:C.card,borderRadius:"14px",padding:"16px",marginBottom:"12px",border:`1px solid ${C.border}`},
+  input:{background:C.bg,border:`1px solid ${C.border}`,borderRadius:"8px",color:C.text,padding:"9px 12px",fontSize:"14px",width:"100%",boxSizing:"border-box",outline:"none"},
+  btn:(v)=>({padding:"8px 14px",borderRadius:"8px",border:"none",cursor:"pointer",fontWeight:"700",fontSize:"12px",background:v==="primary"?C.blue:v==="danger"?"#ef444460":v==="green"?C.green:v==="ghost"?"transparent":"#334155",color:"white",whiteSpace:"nowrap"}),
+  label:{fontSize:"10px",color:C.muted,marginBottom:"4px",display:"block",textTransform:"uppercase",letterSpacing:"0.06em"},
+  title:{fontSize:"15px",fontWeight:"700",color:C.text,marginBottom:"12px"},
+  grid2:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"10px"},
+};
+
+function App(){
+  const[tab,setTab]=useState("home");
+  const[todos,setTodos]=useState(()=>load("fos-todos",[]));
+  const[events,setEvents]=useState([]);
+  const[sport,setSport]=useState(()=>load("fos-sport",defaultSport));
+  const[notes,setNotes]=useState(()=>load("fos-notes",""));
+  const[schulEvents,setSchulEvents]=useState(()=>load("fos-schul",[]));
+  const[todoInput,setTodoInput]=useState("");
+  const[curMonth,setCurMonth]=useState(new Date());
+  const[newEv,setNewEv]=useState({title:"",date:"",time:""});
+  const[showForm,setShowForm]=useState(false);
+  const[selDate,setSelDate]=useState(null);
+  const[newSchulEv,setNewSchulEv]=useState({title:"",date:"",type:"Test",fach:""});
+  const[showSchulForm,setShowSchulForm]=useState(false);
+  const[aiRec,setAiRec]=useState("");
+  const[aiLoading,setAiLoading]=useState(false);
+  const[aiType,setAiType]=useState("");
+  const[sportEdit,setSportEdit]=useState(false);
+  const[draft,setDraft]=useState({});
+  const[filter,setFilter]=useState("all");
+  const[weekOff,setWeekOff]=useState(0);
+  const[quickAddDay,setQuickAddDay]=useState(null);
+  const[quickTitle,setQuickTitle]=useState("");
+  const[quickTime,setQuickTime]=useState("");
+  const[tcxData,setTcxData]=useState(null);
+  const[tcxLoading,setTcxLoading]=useState(false);
+  const[weather,setWeather]=useState(WEATHER_FALLBACK);
+  const[apiKey,setApiKey]=useState(()=>load("fos-apikey",""));
+  const[apiKeyInput,setApiKeyInput]=useState(()=>load("fos-apikey",""));
+  const[showKeySettings,setShowKeySettings]=useState(false);
+
+  useEffect(()=>{
+    const seeded=load("fos-seeded",false);
+    const savedEvents=load("fos-events",[]);
+    if(!seeded){
+      const seeds=getSeedEvents();const merged=[...savedEvents];
+      seeds.forEach(se=>{if(!merged.find(e=>e.date===se.date&&e.title===se.title))merged.push(se);});
+      setEvents(merged);save("fos-events",merged);save("fos-seeded",true);
+    }else{setEvents(savedEvents);}
+    fetchWeather().then(w=>setWeather(w)).catch(()=>{});
+  },[]);
+
+  useEffect(()=>{save("fos-todos",todos);},[todos]);
+  useEffect(()=>{save("fos-events",events);},[events]);
+  useEffect(()=>{save("fos-sport",sport);},[sport]);
+  useEffect(()=>{save("fos-notes",notes);},[notes]);
+  useEffect(()=>{save("fos-schul",schulEvents);},[schulEvents]);
+
+  const today=new Date();const todayStr=toDateStr(today);
+  const evOnDate=(ds)=>events.filter(e=>e.date===ds).sort((a,b)=>(a.time||"").localeCompare(b.time||""));
+  const addEvent=(date,title,time)=>{if(!title.trim()||!date)return;setEvents(p=>[...p,{id:Date.now(),title:title.trim(),date,time:time||""}]);};
+  const delEvent=(id)=>setEvents(p=>p.filter(e=>e.id!==id));
+
+  const getAi=async(type)=>{
+    if(!apiKey){setShowKeySettings(true);return;}
+    setAiLoading(true);setAiType(type);setAiRec("");
+    const labels={training:"Trainingsplan diese Woche",ernaehrung:"Ernährungsplan für heute",planung:"Wochenplanung & Erholungstipps"};
+    try{
+      const prompt=`Du bist persönlicher Coach für Felix (17, Leoben/Salzburg). Lehre Mo–Do, Di abends Matura Kurs (bis 7.7.), Fußball Do abend + Wochenende (bis 4.7.). 177cm, ${sport.weight}kg, VO2max ${sport.vo2max}, RHR ${sport.rhr}, MaxHR ${sport.maxhr}, FTP ${sport.ftp}W. Ziel: Triathlon. Gym (Bankdrücken, Schrägbank, Schulterdrücken, Dips, Klimmzüge, Rudern, Latzug, Face Pull, Kniebeuge, Kreuzheben, Beinpresse, Hip Thrust, KH-Set). 28m Pool. Rennrad, Gravel, MTB, E-Bike. Suppl: Kreatin, Magnesium, D3+K2. Lauf: ${sport.lastRun||"k.A."}, Rad: ${sport.lastRide||"k.A."}, Fußball: ${sport.lastFootball||"k.A."}.\n\nAufgabe: ${labels[type]}\n\nDeutsch, konkret, strukturiert. Direkt beginnen.`;
+      const res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json","x-api-key":apiKey,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:1000,messages:[{role:"user",content:prompt}]})});
+      const data=await res.json();
+      if(data.error)setAiRec("Fehler: "+data.error.message);
+      else setAiRec(data.content?.[0]?.text||"Kein Inhalt.");
+    }catch(e){setAiRec("Fehler: "+e.message);}
+    setAiLoading(false);
+  };
+
+  const parseTCX=(xml)=>{
+    try{
+      const doc=new DOMParser().parseFromString(xml,"text/xml");
+      const sportType=doc.querySelector("Activity")?.getAttribute("Sport")||"Unknown";
+      const dateStr=doc.querySelector("Id")?.textContent?.slice(0,10)||"";
+      const laps=[...doc.querySelectorAll("Lap")];
+      let totalTime=0,totalDist=0,totalCal=0,hrSum=0,hrCount=0,maxHR=0,maxSpd=0;
+      laps.forEach(lap=>{
+        totalTime+=parseFloat(lap.querySelector("TotalTimeSeconds")?.textContent||0);
+        totalDist+=parseFloat(lap.querySelector("DistanceMeters")?.textContent||0);
+        totalCal+=parseInt(lap.querySelector("Calories")?.textContent||0);
+        const ah=lap.querySelector("AverageHeartRateBpm Value");if(ah){hrSum+=parseInt(ah.textContent);hrCount++;}
+        const mh=lap.querySelector("MaximumHeartRateBpm Value");if(mh)maxHR=Math.max(maxHR,parseInt(mh.textContent));
+        const ms=lap.querySelector("MaximumSpeed");if(ms)maxSpd=Math.max(maxSpd,parseFloat(ms.textContent));
+      });
+      const distKm=totalDist/1000;
+      const hrs=Math.floor(totalTime/3600),mins=Math.floor((totalTime%3600)/60),secs=Math.floor(totalTime%60);
+      const timeStr=hrs>0?`${hrs}:${String(mins).padStart(2,'0')}:${String(secs).padStart(2,'0')}`:`${mins}:${String(secs).padStart(2,'0')}`;
+      const psc=distKm>0?totalTime/distKm:0;
+      const icons={Running:"🏃",Biking:"🚴",Cycling:"🚴",Swimming:"🏊",Other:"⚡"};
+      return{sportType,icon:icons[sportType]||"⚡",date:dateStr,time:timeStr,distance:distKm.toFixed(2),calories:totalCal,avgHR:hrCount>0?Math.round(hrSum/hrCount):0,maxHR,avgSpeed:(totalTime>0?distKm/(totalTime/3600):0).toFixed(1),pace:`${Math.floor(psc/60)}:${String(Math.floor(psc%60)).padStart(2,'0')} /km`,maxSpeed:(maxSpd*3.6).toFixed(1),laps:laps.length};
+    }catch(e){return null;}
+  };
+  const handleTCX=(e)=>{
+    const file=e.target.files[0];if(!file)return;setTcxLoading(true);
+    const r=new FileReader();
+    r.onload=(ev)=>{
+      const parsed=parseTCX(ev.target.result);setTcxData(parsed);
+      if(parsed){
+        const s=`${parsed.distance}km in ${parsed.time}${parsed.avgHR>0?`, Ø HR ${parsed.avgHR}bpm`:''}${parsed.pace?`, ${parsed.pace}`:''}`;
+        if(parsed.sportType==="Running")setSport(p=>({...p,lastRun:s}));
+        else if(parsed.sportType==="Biking"||parsed.sportType==="Cycling")setSport(p=>({...p,lastRide:s}));
+        else if(parsed.sportType==="Other")setSport(p=>({...p,lastFootball:s}));
+      }
+      setTcxLoading(false);
+    };
+    r.readAsText(file);
+  };
+
+  const daysInMonth=new Date(curMonth.getFullYear(),curMonth.getMonth()+1,0).getDate();
+  let firstDay=new Date(curMonth.getFullYear(),curMonth.getMonth(),1).getDay()-1;if(firstDay<0)firstDay=6;
+  const evOnDay=(day)=>{const ds=`${curMonth.getFullYear()}-${String(curMonth.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;return events.filter(e=>e.date===ds);};
+  const weekDates=getWeekDates(weekOff);
+  const weekLabel=()=>{
+    const f=weekDates[0],l=weekDates[6];
+    if(f.getMonth()===l.getMonth())return`${f.getDate()}. – ${l.getDate()}. ${MONTHS[f.getMonth()]} ${f.getFullYear()}`;
+    return`${f.getDate()}. ${MONTHS[f.getMonth()].slice(0,3)} – ${l.getDate()}. ${MONTHS[l.getMonth()].slice(0,3)} ${l.getFullYear()}`;
+  };
+  const visibleTodos=todos.filter(t=>filter==="all"?true:filter==="open"?!t.done:t.done);
+  const todayEvs=evOnDate(todayStr);
+  const openTodos=todos.filter(t=>!t.done);
+  const suggestion=getTrainingSuggestion(weather,events);
+
+  const SuggestionCard=()=>{
+    if(!suggestion)return null;
+    return(
+      <div style={{...css.card,borderColor:`${suggestion.color}40`,background:`linear-gradient(135deg,#1e293b,${suggestion.color}12)`}}>
+        <div style={{display:"flex",alignItems:"flex-start",gap:"12px"}}>
+          <span style={{fontSize:"28px",lineHeight:1,marginTop:"2px"}}>{suggestion.emoji}</span>
+          <div style={{flex:1}}>
+            <div style={{display:"flex",alignItems:"center",gap:"8px",marginBottom:"4px",flexWrap:"wrap"}}>
+              <span style={{fontSize:"13px",fontWeight:"800"}}>{suggestion.title}</span>
+              <span style={{fontSize:"10px",fontWeight:"700",background:`${suggestion.color}25`,color:suggestion.color,padding:"2px 8px",borderRadius:"20px"}}>{suggestion.badge}</span>
+            </div>
+            <div style={{fontSize:"12px",color:"#94a3b8",lineHeight:"1.6"}}>{suggestion.details}</div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return(
+    <div style={css.app}>
+      <div style={css.weatherBar}>
+        <div style={{maxWidth:"700px",margin:"0 auto"}}>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:"10px"}}>
+            <div style={{display:"flex",alignItems:"center",gap:"10px"}}>
+              <span style={{fontSize:"30px"}}>{weather.current.icon}</span>
+              <div>
+                <div style={{fontSize:"22px",fontWeight:"800",lineHeight:1}}>{weather.current.temp}°C</div>
+                <div style={{fontSize:"11px",color:"#94a3b8"}}>{weather.current.text}</div>
+              </div>
+            </div>
+            <div style={{textAlign:"right"}}>
+              <div style={{fontSize:"12px",fontWeight:"700",color:"#60a5fa"}}>Obertrum am See</div>
+              <div style={{fontSize:"10px",color:"#475569"}}>{today.toLocaleDateString("de-AT",{weekday:"long",day:"numeric",month:"long"})}</div>
+              {!weather.live&&<div style={{fontSize:"9px",color:"#334155",marginTop:"1px"}}>Fallback-Daten · live wenn online</div>}
+            </div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:"4px"}}>
+            {weather.daily.map((d,i)=>(
+              <div key={i} style={{background:"rgba(255,255,255,0.05)",borderRadius:"8px",padding:"6px 4px",textAlign:"center"}}>
+                <div style={{fontSize:"10px",fontWeight:"700",color:"#94a3b8",marginBottom:"2px"}}>{d.day}</div>
+                <div style={{fontSize:"15px",marginBottom:"2px"}}>{d.icon}</div>
+                <div style={{fontSize:"12px",fontWeight:"800"}}>{d.high}°</div>
+                <div style={{fontSize:"10px",color:d.rain>=50?"#60a5fa":d.rain>=30?"#94a3b8":"#475569"}}>{d.rain}%</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div style={css.header}>
+        <div style={{fontSize:"18px",fontWeight:"800",background:"linear-gradient(90deg,#3b82f6,#60a5fa)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>⚡ Felix OS</div>
+        <div style={{display:"flex",gap:"10px",alignItems:"center"}}>
+          <div style={{textAlign:"right"}}>
+            <div style={{fontSize:"10px",color:C.muted}}>VO2max</div>
+            <div style={{fontSize:"16px",fontWeight:"800",color:C.blue}}>{sport.vo2max}</div>
+          </div>
+          <button style={{background:"#1e293b",border:`1px solid ${C.border}`,borderRadius:"8px",color:C.muted,cursor:"pointer",fontSize:"16px",padding:"6px 10px"}} onClick={()=>setShowKeySettings(p=>!p)}>🔑</button>
+        </div>
+      </div>
+
+      {showKeySettings&&(
+        <div style={{background:"#1e293b",padding:"12px 16px",borderBottom:`1px solid ${C.border}`}}>
+          <div style={{fontSize:"12px",color:C.yellow,marginBottom:"6px",fontWeight:"700"}}>🔑 Anthropic API Key (für KI-Coach)</div>
+          <div style={{fontSize:"11px",color:C.muted,marginBottom:"8px"}}>Gratis auf <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a></div>
+          <div style={{display:"flex",gap:"8px"}}>
+            <input style={{...css.input,flex:1}} type="password" placeholder="sk-ant-..." value={apiKeyInput} onChange={e=>setApiKeyInput(e.target.value)}/>
+            <button style={css.btn("primary")} onClick={()=>{setApiKey(apiKeyInput);save("fos-apikey",apiKeyInput);setShowKeySettings(false);}}>Speichern</button>
+          </div>
+        </div>
+      )}
+
+      <div style={css.nav}>
+        {[["home","🏠 Home"],["wochenplan","🗓 Woche"],["kalender","📅 Kalender"],["todos","✅ To-Do"],["sport","🏃 Sport"],["empfehlung","🤖 KI-Coach"]].map(([id,lbl])=>(
+          <button key={id} style={css.navBtn(tab===id)} onClick={()=>setTab(id)}>{lbl}</button>
+        ))}
+      </div>
+
+      <div style={css.content}>
+
+        {tab==="home"&&<>
+          <div style={{...css.card,background:"linear-gradient(135deg,#1e3a5f,#1e293b)",borderColor:"#1e3a5f"}}>
+            <div style={{fontSize:"20px",fontWeight:"800",marginBottom:"2px"}}>👋 Hey Felix!</div>
+            <div style={{fontSize:"13px",color:"#94a3b8"}}>{today.toLocaleDateString("de-AT",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:"8px",marginBottom:"12px"}}>
+            {[{icon:"✅",val:openTodos.length,label:"Offen",color:C.blue,dest:"todos"},{icon:"📅",val:todayEvs.length,label:"Heute",color:C.yellow,dest:"wochenplan"},{icon:"🏃",val:sport.vo2max,label:"VO2max",color:C.green,dest:"sport"}].map(({icon,val,label,color,dest})=>(
+              <div key={label} onClick={()=>setTab(dest)} style={{background:C.card,border:`1px solid ${color}30`,borderRadius:"12px",padding:"14px 10px",textAlign:"center",cursor:"pointer"}}>
+                <div style={{fontSize:"20px",marginBottom:"4px"}}>{icon}</div>
+                <div style={{fontSize:"22px",fontWeight:"800",color,lineHeight:1}}>{val}</div>
+                <div style={{fontSize:"11px",color:C.muted,marginTop:"3px"}}>{label}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{fontSize:"11px",color:C.muted,marginBottom:"6px",textTransform:"uppercase",letterSpacing:"0.06em",paddingLeft:"2px"}}>💡 Trainingsvorschlag heute</div>
+          <SuggestionCard/>
+          <div style={css.card}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"10px"}}>
+              <div style={css.title}>📅 Heute</div>
+              <button style={{...css.btn("ghost"),color:C.blue,fontSize:"12px"}} onClick={()=>setTab("wochenplan")}>Alle →</button>
+            </div>
+            {todayEvs.length===0?<div style={{fontSize:"13px",color:C.muted}}>Keine Termine — freier Tag 🎉</div>
+            :todayEvs.map(ev=>{const c=TAG_COLOR[ev.tag]||TAG_COLOR.default;return(
+              <div key={ev.id} style={{display:"flex",alignItems:"center",gap:"10px",padding:"10px",background:C.bg,borderRadius:"10px",marginBottom:"6px",borderLeft:`3px solid ${c}`}}>
+                <div style={{flex:1}}><div style={{fontWeight:"700",fontSize:"13px"}}>{ev.title}</div>{ev.time&&<div style={{fontSize:"11px",color:C.muted}}>{ev.time} Uhr</div>}</div>
+              </div>
+            );})}
+          </div>
+          <div style={css.card}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"10px"}}>
+              <div style={css.title}>✅ To-Do ({openTodos.length})</div>
+              <button style={{...css.btn("ghost"),color:C.blue,fontSize:"12px"}} onClick={()=>setTab("todos")}>Alle →</button>
+            </div>
+            {openTodos.length===0?<div style={{fontSize:"13px",color:C.muted}}>Alles erledigt 🎉</div>
+            :openTodos.slice(0,4).map(t=>(
+              <div key={t.id} style={{display:"flex",alignItems:"center",gap:"10px",padding:"8px 0",borderBottom:`1px solid ${C.border}`}}>
+                <div onClick={()=>setTodos(p=>p.map(x=>x.id===t.id?{...x,done:true}:x))} style={{width:"18px",height:"18px",borderRadius:"5px",border:`2px solid ${C.blue}`,cursor:"pointer",flexShrink:0}}/>
+                <span style={{fontSize:"13px"}}>{t.text}</span>
+              </div>
+            ))}
+            {openTodos.length>4&&<div style={{fontSize:"12px",color:C.muted,marginTop:"8px"}}>+{openTodos.length-4} weitere</div>}
+          </div>
+          <div onClick={()=>setTab("empfehlung")} style={{...css.card,background:"linear-gradient(135deg,#1e3a5f,#2a1a3e)",borderColor:"#3b82f630",cursor:"pointer"}}>
+            <div style={{display:"flex",alignItems:"center",gap:"12px"}}>
+              <span style={{fontSize:"28px"}}>🤖</span>
+              <div><div style={{fontWeight:"800",fontSize:"14px",marginBottom:"2px"}}>KI-Coach</div><div style={{fontSize:"12px",color:"#94a3b8"}}>Trainingsplan, Ernährung & Wochenplanung</div></div>
+              <div style={{marginLeft:"auto",color:C.blue,fontSize:"18px"}}>›</div>
+            </div>
+          </div>
+        </>}
+
+        {tab==="wochenplan"&&<>
+          <div style={css.card}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"14px"}}>
+              <button style={css.btn()} onClick={()=>setWeekOff(p=>p-1)}>‹</button>
+              <div style={{textAlign:"center"}}>
+                <div style={{fontWeight:"800",fontSize:"13px"}}>{weekLabel()}</div>
+                {weekOff!==0&&<button style={{background:"none",border:"none",color:C.blue,fontSize:"11px",cursor:"pointer",fontWeight:"700"}} onClick={()=>setWeekOff(0)}>Heute</button>}
+              </div>
+              <button style={css.btn()} onClick={()=>setWeekOff(p=>p+1)}>›</button>
+            </div>
+            {weekDates.map((d,i)=>{
+              const ds=toDateStr(d);const isToday=ds===todayStr;const dayEvs=evOnDate(ds);const isOpen=quickAddDay===ds;
+              return(
+                <div key={ds} style={{marginBottom:"8px"}}>
+                  <div style={{display:"flex",alignItems:"stretch",gap:"8px"}}>
+                    <div style={{width:"36px",flexShrink:0,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"flex-start",paddingTop:"8px"}}>
+                      <div style={{fontSize:"10px",fontWeight:"700",color:isToday?C.blue:C.muted,textTransform:"uppercase"}}>{DAYS_SHORT[i]}</div>
+                      <div style={{fontSize:"17px",fontWeight:"800",color:isToday?C.blue:"#94a3b8",lineHeight:"1.2"}}>{d.getDate()}</div>
+                      {isToday&&<div style={{width:"4px",height:"4px",borderRadius:"50%",background:C.blue,marginTop:"2px"}}/>}
+                    </div>
+                    <div style={{flex:1,background:isToday?"rgba(59,130,246,0.08)":"#0f172a",borderRadius:"10px",padding:"8px 10px",border:isToday?`1px solid ${C.blue}30`:`1px solid ${C.border}`,minHeight:"46px"}}>
+                      {dayEvs.length===0&&!isOpen&&<div style={{fontSize:"12px",color:"#2d3f55",paddingTop:"4px"}}>Frei</div>}
+                      {dayEvs.map(ev=>{const c=TAG_COLOR[ev.tag]||TAG_COLOR.default;return(
+                        <div key={ev.id} style={{display:"flex",alignItems:"center",gap:"6px",marginBottom:"4px"}}>
+                          <div style={{width:"3px",height:"22px",borderRadius:"2px",background:c,flexShrink:0}}/>
+                          <div style={{flex:1}}>
+                            <div style={{fontSize:"12px",fontWeight:"700",lineHeight:"1.3"}}>{ev.title}</div>
+                            {ev.time&&<div style={{fontSize:"10px",color:C.muted}}>{ev.time} Uhr</div>}
+                          </div>
+                          <button style={{background:"none",border:"none",color:"#334155",cursor:"pointer",fontSize:"13px",padding:"2px 4px"}} onClick={()=>delEvent(ev.id)}>✕</button>
+                        </div>
+                      );})}
+                      {isOpen&&(
+                        <div style={{display:"flex",gap:"6px",marginTop:"4px",flexWrap:"wrap"}}>
+                          <input style={{...css.input,flex:"2",minWidth:"110px",padding:"6px 8px",fontSize:"12px"}} placeholder="Termin..." value={quickTitle} onChange={e=>setQuickTitle(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){addEvent(ds,quickTitle,quickTime);setQuickTitle("");setQuickTime("");setQuickAddDay(null);}}} autoFocus/>
+                          <input style={{...css.input,width:"82px",padding:"6px 8px",fontSize:"12px"}} type="time" value={quickTime} onChange={e=>setQuickTime(e.target.value)}/>
+                          <button style={{...css.btn("primary"),padding:"6px 10px"}} onClick={()=>{addEvent(ds,quickTitle,quickTime);setQuickTitle("");setQuickTime("");setQuickAddDay(null);}}>✓</button>
+                          <button style={{...css.btn(),padding:"6px 10px"}} onClick={()=>setQuickAddDay(null)}>✕</button>
+                        </div>
+                      )}
+                    </div>
+                    <button style={{background:"none",border:`1px solid ${C.border}`,borderRadius:"8px",color:"#334155",cursor:"pointer",fontSize:"16px",width:"28px",flexShrink:0,alignSelf:"stretch"}} onClick={()=>{setQuickAddDay(isOpen?null:ds);setQuickTitle("");setQuickTime("");}}>
+                      {isOpen?"−":"+"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div style={{...css.card,padding:"10px 14px"}}>
+            <div style={{display:"flex",gap:"16px",flexWrap:"wrap"}}>
+              {[["#22c55e","⚽ Fußball"],["#f59e0b","📚 Matura Kurs"],["#3b82f6","Eigene Termine"]].map(([c,l])=>(
+                <div key={l} style={{display:"flex",alignItems:"center",gap:"6px"}}>
+                  <div style={{width:"10px",height:"10px",borderRadius:"2px",background:c}}/><span style={{fontSize:"11px",color:C.muted}}>{l}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>}
+
+        {tab==="kalender"&&<>
+          <div style={css.card}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"14px"}}>
+              <button style={css.btn()} onClick={()=>setCurMonth(new Date(curMonth.getFullYear(),curMonth.getMonth()-1))}>‹</button>
+              <span style={{fontWeight:"800",fontSize:"15px"}}>{MONTHS[curMonth.getMonth()]} {curMonth.getFullYear()}</span>
+              <button style={css.btn()} onClick={()=>setCurMonth(new Date(curMonth.getFullYear(),curMonth.getMonth()+1))}>›</button>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:"2px",marginBottom:"6px"}}>
+              {DAYS_SHORT.map(d=><div key={d} style={{textAlign:"center",fontSize:"10px",color:C.muted,fontWeight:"700",padding:"4px"}}>{d}</div>)}
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:"2px"}}>
+              {Array(firstDay).fill(null).map((_,i)=><div key={`e${i}`}/>)}
+              {Array(daysInMonth).fill(null).map((_,i)=>{
+                const day=i+1;
+                const ds=`${curMonth.getFullYear()}-${String(curMonth.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+                const evs=evOnDay(day);const isToday=ds===todayStr;const isSel=selDate===ds;
+                const hasF=evs.some(e=>e.tag==="fussball");const hasM=evs.some(e=>e.tag==="matura");
+                return(
+                  <div key={day} onClick={()=>{setSelDate(ds);setNewEv(p=>({...p,date:ds}));setShowForm(true);}}
+                    style={{aspectRatio:"1",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",borderRadius:"8px",cursor:"pointer",
+                      background:isSel?C.blue:isToday?"#1e3a5f":"transparent",border:isToday&&!isSel?`1.5px solid ${C.blue}`:"1.5px solid transparent"}}>
+                    <span style={{fontSize:"12px",fontWeight:isToday?"800":"400",color:isSel?"#fff":isToday?"#60a5fa":"#cbd5e1"}}>{day}</span>
+                    {evs.length>0&&<div style={{display:"flex",gap:"2px",marginTop:"2px"}}>
+                      {hasF&&<div style={{width:"4px",height:"4px",borderRadius:"50%",background:isSel?"#fff":"#22c55e"}}/>}
+                      {hasM&&<div style={{width:"4px",height:"4px",borderRadius:"50%",background:isSel?"#fff":"#f59e0b"}}/>}
+                      {evs.some(e=>!e.tag)&&<div style={{width:"4px",height:"4px",borderRadius:"50%",background:isSel?"#fff":C.blue}}/>}
+                    </div>}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          {showForm&&(
+            <div style={css.card}>
+              <div style={{fontSize:"13px",color:"#60a5fa",fontWeight:"700",marginBottom:"10px"}}>Termin · {selDate}</div>
+              <div style={{display:"flex",flexDirection:"column",gap:"8px"}}>
+                <input style={css.input} placeholder="Titel" value={newEv.title} onChange={e=>setNewEv(p=>({...p,title:e.target.value}))} onKeyDown={e=>e.key==="Enter"&&(addEvent(newEv.date,newEv.title,newEv.time),setNewEv({title:"",date:"",time:""}),setShowForm(false))}/>
+                <input style={css.input} type="date" value={newEv.date} onChange={e=>setNewEv(p=>({...p,date:e.target.value}))}/>
+                <input style={css.input} type="time" value={newEv.time} onChange={e=>setNewEv(p=>({...p,time:e.target.value}))}/>
+                <div style={{display:"flex",gap:"8px"}}>
+                  <button style={css.btn("primary")} onClick={()=>{addEvent(newEv.date,newEv.title,newEv.time);setNewEv({title:"",date:"",time:""});setShowForm(false);}}>Speichern</button>
+                  <button style={css.btn()} onClick={()=>setShowForm(false)}>Abbrechen</button>
+                </div>
+              </div>
+            </div>
+          )}
+          {selDate&&evOnDate(selDate).length>0&&(
+            <div style={css.card}>
+              <div style={css.title}>{selDate}</div>
+              {evOnDate(selDate).map(ev=>(
+                <div key={ev.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px",background:C.bg,borderRadius:"10px",marginBottom:"6px",borderLeft:`3px solid ${TAG_COLOR[ev.tag]||TAG_COLOR.default}`}}>
+                  <div><div style={{fontWeight:"700",fontSize:"13px"}}>{ev.title}</div>{ev.time&&<div style={{fontSize:"11px",color:C.muted}}>{ev.time} Uhr</div>}</div>
+                  <button style={css.btn("danger")} onClick={()=>delEvent(ev.id)}>✕</button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div style={css.card}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"12px"}}>
+              <div style={css.title}>🎓 Schularbeiten & Tests</div>
+              <button style={css.btn("primary")} onClick={()=>setShowSchulForm(p=>!p)}>{showSchulForm?"✕ Schließen":"+ Eintragen"}</button>
+            </div>
+            {showSchulForm&&(
+              <div style={{background:C.bg,borderRadius:"10px",padding:"12px",marginBottom:"12px",border:`1px solid ${C.border}`}}>
+                <div style={{display:"flex",flexDirection:"column",gap:"8px"}}>
+                  <div style={css.grid2}>
+                    <div>
+                      <label style={css.label}>Typ</label>
+                      <select style={{...css.input,cursor:"pointer"}} value={newSchulEv.type} onChange={e=>setNewSchulEv(p=>({...p,type:e.target.value}))}>
+                        <option value="Test">📝 Test</option>
+                        <option value="Schularbeit">📋 Schularbeit</option>
+                        <option value="Prüfung">🎯 Prüfung</option>
+                        <option value="Abgabe">📁 Abgabe</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={css.label}>Datum</label>
+                      <input style={css.input} type="date" value={newSchulEv.date} onChange={e=>setNewSchulEv(p=>({...p,date:e.target.value}))}/>
+                    </div>
+                  </div>
+                  <div>
+                    <label style={css.label}>Fach</label>
+                    <input style={css.input} placeholder="z.B. Mathematik, Deutsch..." value={newSchulEv.fach} onChange={e=>setNewSchulEv(p=>({...p,fach:e.target.value}))}/>
+                  </div>
+                  <div>
+                    <label style={css.label}>Thema / Notiz (optional)</label>
+                    <input style={css.input} placeholder="z.B. Kapitel 3–5..." value={newSchulEv.title} onChange={e=>setNewSchulEv(p=>({...p,title:e.target.value}))}/>
+                  </div>
+                  <button style={{...css.btn("primary"),padding:"10px"}} onClick={()=>{
+                    if(!newSchulEv.date||!newSchulEv.fach.trim())return;
+                    setSchulEvents(p=>[...p,{id:Date.now(),...newSchulEv}]);
+                    setNewSchulEv({title:"",date:"",type:"Test",fach:""});setShowSchulForm(false);
+                  }}>Speichern</button>
+                </div>
+              </div>
+            )}
+            {schulEvents.length===0&&!showSchulForm&&<div style={{fontSize:"13px",color:C.muted,padding:"8px 0"}}>Noch keine Einträge — tippe auf "+ Eintragen"</div>}
+            {[...schulEvents].sort((a,b)=>a.date.localeCompare(b.date)).map(ev=>{
+              const typeColor=ev.type==="Schularbeit"?C.red:ev.type==="Prüfung"?C.purple:ev.type==="Abgabe"?C.yellow:"#f97316";
+              const typeEmoji=ev.type==="Schularbeit"?"📋":ev.type==="Prüfung"?"🎯":ev.type==="Abgabe"?"📁":"📝";
+              const daysLeft=Math.ceil((new Date(ev.date)-new Date())/(1000*60*60*24));const isPast=daysLeft<0;
+              return(
+                <div key={ev.id} style={{display:"flex",alignItems:"center",gap:"10px",padding:"10px 12px",background:C.bg,borderRadius:"10px",marginBottom:"6px",borderLeft:`3px solid ${isPast?"#334155":typeColor}`,opacity:isPast?0.45:1}}>
+                  <span style={{fontSize:"18px"}}>{typeEmoji}</span>
+                  <div style={{flex:1}}>
+                    <div style={{display:"flex",alignItems:"center",gap:"6px",flexWrap:"wrap"}}>
+                      <span style={{fontWeight:"800",fontSize:"13px",color:isPast?C.muted:C.text}}>{ev.fach}</span>
+                      <span style={{fontSize:"10px",fontWeight:"700",background:`${typeColor}20`,color:typeColor,padding:"1px 7px",borderRadius:"20px"}}>{ev.type}</span>
+                    </div>
+                    {ev.title&&<div style={{fontSize:"11px",color:C.muted,marginTop:"2px"}}>{ev.title}</div>}
+                    <div style={{fontSize:"11px",marginTop:"3px",color:isPast?C.muted:daysLeft<=3?C.red:daysLeft<=7?C.yellow:C.muted,fontWeight:daysLeft<=3&&!isPast?"700":"400"}}>
+                      {ev.date}{isPast?" · Vergangen":daysLeft===0?" · Heute! 🔥":daysLeft===1?" · Morgen ⚠️":` · in ${daysLeft} Tagen`}
+                    </div>
+                  </div>
+                  <button style={{background:"none",border:"none",color:"#334155",cursor:"pointer",fontSize:"16px",padding:"2px 6px"}} onClick={()=>setSchulEvents(p=>p.filter(e=>e.id!==ev.id))}>✕</button>
+                </div>
+              );
+            })}
+          </div>
+        </>}
+
+        {tab==="todos"&&<>
+          <div style={css.card}>
+            <div style={{display:"flex",gap:"8px"}}>
+              <input style={{...css.input,flex:1}} placeholder="Neue Aufgabe..." value={todoInput} onChange={e=>setTodoInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&todoInput.trim()&&(setTodos(p=>[...p,{id:Date.now(),text:todoInput.trim(),done:false}]),setTodoInput(""))}/>
+              <button style={css.btn("primary")} onClick={()=>todoInput.trim()&&(setTodos(p=>[...p,{id:Date.now(),text:todoInput.trim(),done:false}]),setTodoInput(""))}>＋</button>
+            </div>
+          </div>
+          <div style={{display:"flex",gap:"6px",marginBottom:"12px"}}>
+            {[["all","Alle"],["open","Offen"],["done","Erledigt"]].map(([v,l])=>(<button key={v} style={{...css.btn(filter===v?"primary":""),padding:"6px 14px",fontSize:"12px"}} onClick={()=>setFilter(v)}>{l}</button>))}
+            <div style={{marginLeft:"auto",fontSize:"12px",color:C.muted,alignSelf:"center"}}>{todos.filter(t=>t.done).length}/{todos.length}</div>
+          </div>
+          {visibleTodos.length===0&&<div style={{...css.card,textAlign:"center",color:C.muted,padding:"32px"}}>{filter==="done"?"Noch nichts erledigt.":"Keine offenen Aufgaben 🎉"}</div>}
+          {visibleTodos.map(todo=>(
+            <div key={todo.id} style={{display:"flex",alignItems:"center",gap:"10px",padding:"12px 14px",background:C.card,borderRadius:"12px",marginBottom:"8px",border:`1px solid ${C.border}`}}>
+              <div onClick={()=>setTodos(p=>p.map(t=>t.id===todo.id?{...t,done:!t.done}:t))}
+                style={{width:"20px",height:"20px",borderRadius:"6px",border:todo.done?"none":`2px solid ${C.blue}`,background:todo.done?C.green:"transparent",cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,fontSize:"12px",color:"white"}}>{todo.done&&"✓"}</div>
+              <span style={{flex:1,fontSize:"14px",textDecoration:todo.done?"line-through":"none",color:todo.done?C.muted:C.text}}>{todo.text}</span>
+              <button style={{background:"none",border:"none",color:"#334155",cursor:"pointer",fontSize:"16px"}} onClick={()=>setTodos(p=>p.filter(t=>t.id!==todo.id))}>✕</button>
+            </div>
+          ))}
+          {todos.length>0&&<div style={{textAlign:"center",marginTop:"4px",marginBottom:"12px"}}><span style={{fontSize:"12px",color:C.muted}}>{todos.filter(t=>t.done).length}/{todos.length} erledigt</span></div>}
+          <div style={css.card}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"10px"}}>
+              <div style={css.title}>📝 Notizen</div>
+              {notes&&<span style={{fontSize:"10px",color:C.green,fontWeight:"700"}}>✓ Gespeichert</span>}
+            </div>
+            <textarea value={notes} onChange={e=>setNotes(e.target.value)} placeholder={"Ideen, Gedanken, Einkaufsliste...\n\nSchreib einfach drauf los 🖊️"}
+              style={{...css.input,minHeight:"160px",resize:"vertical",lineHeight:"1.65",fontSize:"13px",padding:"12px"}}/>
+          </div>
+        </>}
+
+        {tab==="sport"&&<>
+          <div style={{fontSize:"11px",color:C.muted,marginBottom:"6px",textTransform:"uppercase",letterSpacing:"0.06em",paddingLeft:"2px"}}>💡 Trainingsvorschlag heute</div>
+          <SuggestionCard/>
+          <div style={css.card}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"14px"}}>
+              <div style={css.title}>📊 Garmin Werte</div>
+              <button style={css.btn(sportEdit?"green":"primary")} onClick={()=>{if(sportEdit){setSport(draft);setSportEdit(false);}else{setDraft({...sport});setSportEdit(true);}}}>{sportEdit?"✓ Speichern":"Bearbeiten"}</button>
+            </div>
+            <div style={css.grid2}>
+              {[{k:"vo2max",l:"VO2max",u:"ml/kg/min",c:C.blue},{k:"rhr",l:"Ruhepuls",u:"bpm",c:C.green},{k:"maxhr",l:"Max-HR",u:"bpm",c:C.red},{k:"weight",l:"Gewicht",u:"kg",c:C.yellow},{k:"ftp",l:"FTP",u:"Watt",c:C.purple}].map(({k,l,u,c})=>(
+                <div key={k} style={{background:C.bg,borderRadius:"12px",padding:"12px",borderLeft:`3px solid ${c}`}}>
+                  <div style={{fontSize:"10px",color:C.muted,textTransform:"uppercase",marginBottom:"4px"}}>{l}</div>
+                  {sportEdit?<input style={{...css.input,padding:"4px 6px",fontSize:"20px",fontWeight:"800",color:c}} value={draft[k]||""} onChange={e=>setDraft(p=>({...p,[k]:e.target.value}))}/>
+                  :<div style={{fontSize:"22px",fontWeight:"800",color:c}}>{sport[k]} <span style={{fontSize:"10px",color:C.muted}}>{u}</span></div>}
+                </div>
+              ))}
+            </div>
+          </div>
+          <div style={css.card}>
+            <div style={css.title}>🗓 Letzte Aktivitäten</div>
+            {[{k:"lastRun",l:"🏃 Letzter Lauf"},{k:"lastRide",l:"🚴 Letzte Radfahrt"},{k:"lastFootball",l:"⚽ Letztes Fußballtraining"}].map(({k,l})=>(
+              <div key={k} style={{marginBottom:"12px"}}>
+                <label style={css.label}>{l}</label>
+                {sportEdit?<input style={css.input} placeholder="z.B. 5km in 22min" value={draft[k]||""} onChange={e=>setDraft(p=>({...p,[k]:e.target.value}))}/>
+                :<div style={{padding:"10px",background:C.bg,borderRadius:"8px",fontSize:"13px",color:sport[k]?C.text:C.muted}}>{sport[k]||"—"}</div>}
+              </div>
+            ))}
+          </div>
+          <div style={css.card}>
+            <div style={css.title}>🏆 Bestzeiten</div>
+            <div style={css.grid2}>
+              {[["5K PR","22:32"],["10K PR","49:55"],["HM PR","1:47:50"],["5K Pred.","20:55"],["10K Pred.","45:52"],["HM Pred.","1:44:31"]].map(([l,v])=>(
+                <div key={l} style={{background:C.bg,borderRadius:"10px",padding:"10px 14px"}}>
+                  <div style={{fontSize:"10px",color:C.muted,textTransform:"uppercase"}}>{l}</div>
+                  <div style={{fontSize:"16px",fontWeight:"700",color:"#60a5fa"}}>{v}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div style={css.card}>
+            <div style={css.title}>📂 TCX Aktivität importieren</div>
+            <label style={{display:"block",background:C.bg,border:`2px dashed ${C.border}`,borderRadius:"12px",padding:"20px",textAlign:"center",cursor:"pointer"}}
+              onMouseEnter={e=>e.currentTarget.style.borderColor=C.blue}
+              onMouseLeave={e=>e.currentTarget.style.borderColor=C.border}>
+              <input type="file" accept=".tcx" style={{display:"none"}} onChange={handleTCX}/>
+              <div style={{fontSize:"26px",marginBottom:"6px"}}>📤</div>
+              <div style={{fontSize:"13px",fontWeight:"700"}}>TCX Datei auswählen</div>
+              <div style={{fontSize:"11px",color:C.muted,marginTop:"4px"}}>Garmin Connect → Aktivität → Export → .tcx</div>
+            </label>
+            {tcxLoading&&<div style={{textAlign:"center",padding:"16px",color:C.blue,fontWeight:"700"}}>⏳ Wird analysiert...</div>}
+            {tcxData&&!tcxLoading&&(
+              <div style={{marginTop:"14px"}}>
+                <div style={{display:"flex",alignItems:"center",gap:"8px",marginBottom:"12px"}}>
+                  <span style={{fontSize:"22px"}}>{tcxData.icon}</span>
+                  <div><div style={{fontWeight:"800",fontSize:"15px"}}>{tcxData.sportType}</div><div style={{fontSize:"11px",color:C.muted}}>{tcxData.date} · {tcxData.laps} Laps</div></div>
+                </div>
+                <div style={css.grid2}>
+                  {[{l:"Distanz",v:`${tcxData.distance} km`,c:C.blue},{l:"Zeit",v:tcxData.time,c:C.yellow},{l:"Ø Pace",v:tcxData.pace,c:C.green},{l:"Ø Tempo",v:`${tcxData.avgSpeed} km/h`,c:"#60a5fa"},{l:"Ø HR",v:tcxData.avgHR>0?`${tcxData.avgHR} bpm`:"—",c:C.red},{l:"Max HR",v:tcxData.maxHR>0?`${tcxData.maxHR} bpm`:"—",c:"#f87171"},{l:"Max Tempo",v:`${tcxData.maxSpeed} km/h`,c:C.purple},{l:"Kalorien",v:tcxData.calories>0?`${tcxData.calories} kcal`:"—",c:C.yellow}].map(({l,v,c})=>(
+                    <div key={l} style={{background:C.bg,borderRadius:"10px",padding:"10px 12px",borderLeft:`3px solid ${c}`}}>
+                      <div style={{fontSize:"10px",color:C.muted,textTransform:"uppercase",marginBottom:"3px"}}>{l}</div>
+                      <div style={{fontSize:"14px",fontWeight:"700",color:c}}>{v}</div>
+                    </div>
+                  ))}
+                </div>
+                <button style={{...css.btn(),width:"100%",marginTop:"10px",padding:"10px"}} onClick={()=>setTcxData(null)}>Zurücksetzen</button>
+              </div>
+            )}
+          </div>
+        </>}
+
+        {tab==="empfehlung"&&<>
+          {!apiKey&&(
+            <div style={{...css.card,borderColor:`${C.yellow}50`}}>
+              <div style={{fontSize:"13px",color:C.yellow,marginBottom:"6px",fontWeight:"700"}}>🔑 API Key erforderlich</div>
+              <div style={{fontSize:"12px",color:C.muted}}>Gratis auf <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a> → oben rechts 🔑 tippen</div>
+            </div>
+          )}
+          <div style={css.card}>
+            <div style={css.title}>🤖 KI-Coach</div>
+            <div style={{fontSize:"12px",color:C.muted,marginBottom:"16px"}}>Personalisiert auf dein Profil & Garmin-Werte.</div>
+            <div style={{display:"flex",flexDirection:"column",gap:"10px"}}>
+              {[["training","📋 Trainingsplan diese Woche","#1e3a5f",C.blue],["ernaehrung","🥗 Ernährungsplan für heute","#1a2e1a",C.green],["planung","📅 Wochenplanung & Erholung","#2a1a3e",C.purple]].map(([type,label,bg,color])=>(
+                <button key={type} onClick={()=>getAi(type)}
+                  style={{padding:"14px 16px",borderRadius:"12px",border:`1px solid ${color}50`,cursor:"pointer",background:aiType===type&&aiLoading?color:bg,color:aiType===type&&aiLoading?"#fff":color,fontWeight:"700",fontSize:"14px",textAlign:"left"}}>
+                  {aiType===type&&aiLoading?"⏳ Wird erstellt...":label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {aiRec&&!aiLoading&&(
+            <div style={{...css.card,borderColor:aiType==="training"?`${C.blue}50`:aiType==="ernaehrung"?`${C.green}50`:`${C.purple}50`}}>
+              <div style={{fontSize:"11px",color:C.muted,marginBottom:"10px",textTransform:"uppercase"}}>{aiType==="training"?"📋 Trainingsplan":aiType==="ernaehrung"?"🥗 Ernährung":"📅 Planung"}</div>
+              <div style={{fontSize:"13px",lineHeight:"1.8",whiteSpace:"pre-wrap"}}>{aiRec}</div>
+            </div>
+          )}
+        </>}
+
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
